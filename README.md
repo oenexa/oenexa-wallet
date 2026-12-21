@@ -16,9 +16,4 @@ This repository authoritatively owns the **Wallet & Custody Domain**:
 - **Quantum-Shielded Commitments**: Pederson-style hash commitments with blake2b/sha256 nullifiers.
 
 ## Documentation
-- [Documentation Index](docs/README.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [API Specification](docs/API.md)
-- [Changelog](docs/CHANGELOG.md)
-- [Security](docs/SECURITY.md)
-- [Roadmap](docs/ROADMAP.md)
+- [Architecture & Operations Baseline](docs/ARCHITECTURE.md)
