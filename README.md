@@ -14,3 +14,11 @@ This repository authoritatively owns the **Wallet & Custody Domain**:
 - **Double-Entry Bookkeeping**: Strict invariant where sum of debits equals sum of credits.
 - **Zero Fractional Drift**: BigInt / fixed-point arithmetic with 8-decimal precision.
 - **Quantum-Shielded Commitments**: Pederson-style hash commitments with blake2b/sha256 nullifiers.
+
+## Documentation
+- [Documentation Index](docs/README.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [API Specification](docs/API.md)
+- [Changelog](docs/CHANGELOG.md)
+- [Security](docs/SECURITY.md)
+- [Roadmap](docs/ROADMAP.md)
