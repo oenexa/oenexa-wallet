@@ -7,6 +7,7 @@
  */
 
 import crypto from 'node:crypto';
+import { parseAmount } from '../domain/amount.js';
 import type { SupportedAsset } from '../domain/types.js';
 import { DoubleEntryLedgerService } from './DoubleEntryLedgerService.js';
 
@@ -90,6 +91,10 @@ export class P2pEscrowService {
     now?: number;
   }): P2pOrder {
     const now = params.now ?? Date.now();
+    parseAmount(params.assetAmount);
+    parseAmount(params.fiatAmount);
+    if (!params.sellerUserId || !params.buyerUserId || params.sellerUserId === params.buyerUserId) throw new Error('Distinct buyer and seller required');
+    if (params.paymentWindowMs !== undefined && (!Number.isSafeInteger(params.paymentWindowMs) || params.paymentWindowMs <= 0)) throw new Error('Invalid payment window');
 
     // Verify Region Safety Gate consent
     if (!this.hasRegionConsent(params.sellerUserId, params.zone)) {
@@ -129,14 +134,14 @@ export class P2pEscrowService {
     };
 
     this.orders.set(orderId, order);
-    return order;
+    return structuredClone(order);
   }
 
   /**
    * 3. Buyer marks order as Paid
    */
   public markBuyerPaid(orderId: string, buyerUserId: string, now = Date.now()): P2pOrder {
-    const order = this.getOrder(orderId);
+    const order = this.getMutableOrder(orderId);
     if (order.buyerUserId !== buyerUserId) throw new Error('Unauthorized: Only buyer can mark order as paid');
     if (order.state !== 'ASSET_LOCKED') throw new Error(`Invalid state transition from ${order.state} to BUYER_PAID`);
 
@@ -146,14 +151,14 @@ export class P2pEscrowService {
 
     order.state = 'BUYER_PAID';
     order.paidAt = now;
-    return order;
+    return structuredClone(order);
   }
 
   /**
    * 4. Seller releases Escrow to Buyer
    */
   public releaseEscrow(orderId: string, sellerUserId: string, now = Date.now()): P2pOrder {
-    const order = this.getOrder(orderId);
+    const order = this.getMutableOrder(orderId);
     if (order.sellerUserId !== sellerUserId) throw new Error('Unauthorized: Only seller can release escrow');
     if (order.state !== 'BUYER_PAID') throw new Error(`Cannot release escrow while in ${order.state}. Buyer must mark paid.`);
 
@@ -171,14 +176,14 @@ export class P2pEscrowService {
     order.state = 'ESCROW_RELEASED';
     order.releasedAt = now;
     order.escrowReleaseJournalId = releaseJournal.journalId;
-    return order;
+    return structuredClone(order);
   }
 
   /**
    * 5. Timeout Auto-Cancellation: If buyer doesn't pay in time, unlock seller asset
    */
   public handleTimeout(orderId: string, now = Date.now()): P2pOrder {
-    const order = this.getOrder(orderId);
+    const order = this.getMutableOrder(orderId);
     if (order.state !== 'ASSET_LOCKED') throw new Error(`Cannot timeout order in state ${order.state}`);
     if (now < order.expiresAt) throw new Error('Payment window has not yet expired');
 
@@ -194,14 +199,14 @@ export class P2pEscrowService {
     });
 
     order.state = 'TIMEOUT_CANCELLED';
-    return order;
+    return structuredClone(order);
   }
 
   /**
    * 6. Open Dispute
    */
   public disputeOrder(orderId: string, claimantUserId: string, reason: string): P2pOrder {
-    const order = this.getOrder(orderId);
+    const order = this.getMutableOrder(orderId);
     if (order.sellerUserId !== claimantUserId && order.buyerUserId !== claimantUserId) {
       throw new Error('Unauthorized: Only buyer or seller can dispute order');
     }
@@ -211,10 +216,14 @@ export class P2pEscrowService {
 
     order.state = 'DISPUTED';
     order.disputeReason = reason;
-    return order;
+    return structuredClone(order);
   }
 
   public getOrder(orderId: string): P2pOrder {
+    return structuredClone(this.getMutableOrder(orderId));
+  }
+
+  private getMutableOrder(orderId: string): P2pOrder {
     const order = this.orders.get(orderId);
     if (!order) throw new Error(`P2P order ${orderId} not found`);
     return order;

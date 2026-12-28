@@ -1,17 +1,27 @@
 {
   "name": "@oenexa/wallet",
   "version": "1.0.0",
-  "description": "OENEXA Sovereign Multi-Asset Custody, Ledger & Quantum Shielded Notes Service",
-  "main": "src/index.ts",
+  "description": "OENEXA wallet ledger and custody prototype (live money disabled)",
+  "main": "dist/index.js",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run src/tests --exclude 'src/tests/postgres/**'",
     "typecheck": "tsc --noEmit",
-    "build": "tsc"
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "test:postgres": "npm run build && vitest run src/tests/postgres",
+    "testnet": "node dist/testnet/cli.js"
   },
-  "dependencies": {},
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^24.19.5",
+    "@types/pg": "^8.23.1",
     "typescript": "^5.7.0",
-    "vitest": "^3.0.0"
+    "vitest": "^5.1.2"
+  },
+  "types": "dist/index.d.ts",
+  "engines": {
+    "node": ">=24.6.0 <25"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

@@ -7,6 +7,8 @@ import { WithdrawalGateService } from '../service/WithdrawalGateService.js';
 
 describe('Banking-Grade Workflow Upgrades (Areas B, C, D, E, F)', () => {
   const ledger = new DoubleEntryLedgerService();
+  ledger.processDeposit({ txHash: 'seed-alice', userId: 'usr_alice', asset: 'USDT', amount: '2000' });
+  ledger.processDeposit({ txHash: 'seed-seller', userId: 'usr_seller', asset: 'USDT', amount: '500' });
 
   describe('Transaction State Machine & Two-Phase Hold/Release (Area D)', () => {
     it('creates withdrawal with double-entry hold and executes idempotent retries', () => {
@@ -46,7 +48,7 @@ describe('Banking-Grade Workflow Upgrades (Areas B, C, D, E, F)', () => {
       });
 
       sm.transitionToPending(tx.id);
-      expect(tx.state).toBe('PENDING');
+      expect(sm.getTransaction(tx.id)?.state).toBe('PENDING');
 
       // User cancels
       const cancelled = sm.cancelTransaction(tx.id, 'usr_alice');
@@ -66,12 +68,12 @@ describe('Banking-Grade Workflow Upgrades (Areas B, C, D, E, F)', () => {
 
       sm.transitionToPending(tx.id);
       sm.transitionToConfirming(tx.id, '0xabc123', 1);
-      expect(tx.state).toBe('CONFIRMING');
+      expect(sm.getTransaction(tx.id)?.state).toBe('CONFIRMING');
 
       // Second confirmation triggers completion & double-entry settlement
       sm.transitionToConfirming(tx.id, '0xabc123', 2);
-      expect(tx.state).toBe('COMPLETED');
-      expect(tx.settleJournalId).toBeDefined();
+      expect(sm.getTransaction(tx.id)?.state).toBe('COMPLETED');
+      expect(sm.getTransaction(tx.id)?.settleJournalId).toBeDefined();
     });
   });
 
@@ -146,12 +148,12 @@ describe('Banking-Grade Workflow Upgrades (Areas B, C, D, E, F)', () => {
 
       // Buyer marks paid
       p2p.markBuyerPaid(order.orderId, 'usr_buyer');
-      expect(order.state).toBe('BUYER_PAID');
+      expect(p2p.getOrder(order.orderId).state).toBe('BUYER_PAID');
 
       // Seller releases escrow
       p2p.releaseEscrow(order.orderId, 'usr_seller');
-      expect(order.state).toBe('ESCROW_RELEASED');
-      expect(order.escrowReleaseJournalId).toBeDefined();
+      expect(p2p.getOrder(order.orderId).state).toBe('ESCROW_RELEASED');
+      expect(p2p.getOrder(order.orderId).escrowReleaseJournalId).toBeDefined();
     });
 
     it('reverses seller asset hold upon P2P timeout auto-cancellation', () => {
@@ -175,7 +177,7 @@ describe('Banking-Grade Workflow Upgrades (Areas B, C, D, E, F)', () => {
   });
 
   describe('Withdrawal Governance & Security Gates (Area F)', () => {
-    const gateService = new WithdrawalGateService();
+    const gateService = new WithdrawalGateService(req => req.mfaCodeProvided === '654321');
 
     it('blocks withdrawal if anti-phishing code does not match', () => {
       gateService.setUserSecurityProfile({

@@ -31,4 +31,5 @@ export interface ShieldedNote {
   amount: string;
   timestamp: string;
   spent: boolean;
+  simulated: true;
 }

@@ -39,7 +39,8 @@ export interface ReserveAttestation {
   reserveRatioPercentage: number;
   onChainContractAddress: string;
   timestamp: string;
-  auditorSignature: string;
+  auditorSignature: null;
+  status: 'UNVERIFIED_SIMULATION';
 }
 
 export class ProofOfReservesService {
@@ -52,7 +53,7 @@ export class ProofOfReservesService {
    */
   public computeLeafHash(record: UserLiabilityRecord): string {
     return crypto.createHash('sha256')
-      .update(`${record.userId}:${record.asset}:${record.amount}:${record.salt}`)
+      .update(JSON.stringify(['oenexa.demo.por.leaf.v1', record.userId, record.asset, record.amount, record.salt]))
       .digest('hex');
   }
 
@@ -66,7 +67,7 @@ export class ProofOfReservesService {
 
     this.currentLeaves = records.map((r) => ({
       leafHash: this.computeLeafHash(r),
-      record: r,
+      record: structuredClone(r),
     }));
 
     let currentLevel = this.currentLeaves.map((l) => l.leafHash);
@@ -77,11 +78,11 @@ export class ProofOfReservesService {
       for (let i = 0; i < currentLevel.length; i += 2) {
         if (i + 1 < currentLevel.length) {
           const combined = currentLevel[i] + currentLevel[i + 1];
-          nextLevel.push(crypto.createHash('sha256').update(combined).digest('hex'));
+          nextLevel.push(crypto.createHash('sha256').update('oenexa.demo.por.node.v1:').update(combined).digest('hex'));
         } else {
           // Odd leaf is duplicated to maintain binary balance
           const combined = currentLevel[i] + currentLevel[i];
-          nextLevel.push(crypto.createHash('sha256').update(combined).digest('hex'));
+          nextLevel.push(crypto.createHash('sha256').update('oenexa.demo.por.node.v1:').update(combined).digest('hex'));
         }
       }
       this.treeLevels.push(nextLevel);
@@ -143,12 +144,16 @@ export class ProofOfReservesService {
   /**
    * Verifies an inclusion proof cryptographically
    */
-  public verifyInclusionProof(proof: MerkleInclusionProof): boolean {
-    let currentHash = proof.leafHash;
+  public verifyInclusionProof(proof: MerkleInclusionProof, trustedRoot = this.getRoot()): boolean {
+    const digestPattern = /^[a-f0-9]{64}$/;
+    if (!digestPattern.test(trustedRoot) || proof.merkleRoot !== trustedRoot) return false;
+    let currentHash = this.computeLeafHash(proof);
+    if (currentHash !== proof.leafHash) return false;
 
     for (const step of proof.path) {
+      if (!digestPattern.test(step.hash) || !['left', 'right'].includes(step.position)) return false;
       const combined = step.position === 'right' ? currentHash + step.hash : step.hash + currentHash;
-      currentHash = crypto.createHash('sha256').update(combined).digest('hex');
+      currentHash = crypto.createHash('sha256').update('oenexa.demo.por.node.v1:').update(combined).digest('hex');
     }
 
     return currentHash.toLowerCase() === proof.merkleRoot.toLowerCase();
@@ -166,32 +171,29 @@ export class ProofOfReservesService {
     if (!root) {
       throw new Error('Cannot publish attestation without a computed Merkle root. Run buildMerkleTree() first.');
     }
-    if (params.totalLiabilitiesUSD <= 0) {
+    if (!Number.isFinite(params.totalLiabilitiesUSD) || params.totalLiabilitiesUSD <= 0) {
       throw new Error('Total liabilities must be greater than zero.');
     }
-    if (params.totalReservesUSD < 0) {
+    if (!Number.isFinite(params.totalReservesUSD) || params.totalReservesUSD < 0) {
       throw new Error('Total reserves cannot be negative.');
     }
     const ratio = (params.totalReservesUSD / params.totalLiabilitiesUSD) * 100;
 
     const epochId = `por_epoch_${Date.now()}`;
-    const signature = crypto.createHmac('sha256', 'OENEXA_AUDITOR_ECDSA_KEY_2026')
-      .update(`${epochId}:${root}:${ratio}`)
-      .digest('hex');
-
     const attestation: ReserveAttestation = {
       epochId,
       merkleRoot: root,
       totalLiabilitiesUSD: params.totalLiabilitiesUSD,
       totalReservesUSD: params.totalReservesUSD,
       reserveRatioPercentage: parseFloat(ratio.toFixed(2)),
-      onChainContractAddress: params.onChainContractAddress || '0x5FbDB2315678afecb367f032d93F642f64180aa3',
+      onChainContractAddress: params.onChainContractAddress || '',
       timestamp: new Date().toISOString(),
-      auditorSignature: signature,
+      auditorSignature: null,
+      status: 'UNVERIFIED_SIMULATION',
     };
 
     this.attestations.unshift(attestation);
-    return attestation;
+    return structuredClone(attestation);
   }
 
   public getRoot(): string {
@@ -200,6 +202,6 @@ export class ProofOfReservesService {
   }
 
   public getLatestAttestation(): ReserveAttestation | null {
-    return this.attestations.length > 0 ? this.attestations[0] : null;
+    return this.attestations.length > 0 ? structuredClone(this.attestations[0]) : null;
   }
 }

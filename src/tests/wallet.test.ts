@@ -8,7 +8,7 @@ describe('OENEXA Wallet Service & Custody Ledger', () => {
     const result = service.createAccount('usr_109283');
 
     expect(result.account.id.startsWith('wlt_')).toBe(true);
-    expect(result.account.address.startsWith('0x')).toBe(true);
+    expect(result.account.address.startsWith('demo_')).toBe(true);
     expect(result.event.type).toBe(EventTypes.WALLET_ACCOUNT_CREATED);
     expect(service.getOutbox()).toHaveLength(1);
   });
@@ -26,8 +26,8 @@ describe('OENEXA Wallet Service & Custody Ledger', () => {
     });
 
     const bal = service.getBalance(account.id, 'ONXC');
-    expect(bal.available).toBe('500.0000');
-    expect(bal.total).toBe('500.0000');
+    expect(bal.available).toBe('500.00000000');
+    expect(bal.total).toBe('500.00000000');
   });
 
   it('handles withdrawal debit and rejects when balance insufficient', () => {
@@ -50,7 +50,7 @@ describe('OENEXA Wallet Service & Custody Ledger', () => {
     });
 
     const bal = service.getBalance(account.id, 'USDT');
-    expect(bal.available).toBe('600.0000');
+    expect(bal.available).toBe('600.00000000');
 
     expect(() => {
       service.withdraw({

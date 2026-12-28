@@ -7,6 +7,7 @@
  */
 
 import crypto from 'node:crypto';
+import { assertSupportedAsset, parseAmount, formatAmount } from '../domain/amount.js';
 import type { SupportedAsset } from '../domain/types.js';
 import { DoubleEntryLedgerService } from './DoubleEntryLedgerService.js';
 
@@ -46,6 +47,7 @@ export interface ManagedTransaction {
 
 export class TransactionStateMachine {
   private transactions = new Map<string, ManagedTransaction>();
+  private chainTransactions = new Map<string, string>();
   private idempotencyMap = new Map<string, string>(); // idempotencyKey -> txId
   private ledger: DoubleEntryLedgerService;
 
@@ -70,10 +72,27 @@ export class TransactionStateMachine {
   }): ManagedTransaction {
     const now = params.now ?? Date.now();
 
-    // Idempotency check
-    if (this.idempotencyMap.has(params.idempotencyKey)) {
-      const existingId = this.idempotencyMap.get(params.idempotencyKey)!;
-      return this.transactions.get(existingId)!;
+    assertSupportedAsset(params.asset);
+    if (!params.userId?.trim() || !params.idempotencyKey?.trim()) throw new Error('User and idempotency key required');
+    if (!['DEPOSIT', 'WITHDRAWAL'].includes(params.type)) throw new Error('Unsupported transaction type');
+    const amount = parseAmount(params.amount);
+    const fee = parseAmount(params.fee ?? '0', true);
+    if (params.type === 'DEPOSIT' && fee !== 0n) throw new Error('Deposit fee is unsupported');
+    const requiredConfirmations = params.requiredConfirmations ?? (params.asset === 'BTC' ? 2 : 12);
+    if (!Number.isSafeInteger(requiredConfirmations) || requiredConfirmations < 1) throw new Error('Invalid confirmation threshold');
+    if (params.ttlMs !== undefined && (!Number.isSafeInteger(params.ttlMs) || params.ttlMs <= 0)) throw new Error('Invalid TTL');
+
+    const idem = JSON.stringify([params.userId, params.idempotencyKey]);
+    const existingId = this.idempotencyMap.get(idem);
+    if (existingId) {
+      const existing = this.transactions.get(existingId)!;
+      if (existing.type !== params.type || existing.asset !== params.asset ||
+          parseAmount(existing.amount) !== amount || parseAmount(existing.fee, true) !== fee ||
+          existing.destinationAddress !== params.destinationAddress || existing.requiredConfirmations !== requiredConfirmations ||
+          (existing.expiresAt === undefined ? undefined : existing.expiresAt - existing.createdAt) !== params.ttlMs) {
+        throw new Error('Idempotency conflict');
+      }
+      return structuredClone(existing);
     }
 
     const txId = `tx_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
@@ -87,7 +106,7 @@ export class TransactionStateMachine {
       fee: params.fee ?? '0.0',
       state: 'CREATED',
       destinationAddress: params.destinationAddress,
-      requiredConfirmations: params.requiredConfirmations ?? (params.asset === 'BTC' ? 2 : 12),
+      requiredConfirmations,
       currentConfirmations: 0,
       createdAt: now,
       updatedAt: now,
@@ -102,16 +121,16 @@ export class TransactionStateMachine {
         eventType: 'WITHDRAWAL',
         description: `Hold funds for withdrawal ${txId}`,
         postings: [
-          { accountCode: '2101', userId: params.userId, asset: params.asset, direction: 'DEBIT', amount: params.amount },
-          { accountCode: '2102', userId: params.userId, asset: params.asset, direction: 'CREDIT', amount: params.amount },
+          { accountCode: '2101', userId: params.userId, asset: params.asset, direction: 'DEBIT', amount: formatAmount(amount + fee) },
+          { accountCode: '2102', userId: params.userId, asset: params.asset, direction: 'CREDIT', amount: formatAmount(amount + fee) },
         ],
       });
       tx.holdJournalId = holdJournal.journalId;
     }
 
     this.transactions.set(txId, tx);
-    this.idempotencyMap.set(params.idempotencyKey, txId);
-    return tx;
+    this.idempotencyMap.set(idem, txId);
+    return structuredClone(tx);
   }
 
   /**
@@ -122,7 +141,7 @@ export class TransactionStateMachine {
     this.assertTransition(tx.state, ['CREATED', 'UNDER_REVIEW'], 'PENDING');
 
     this.recordTransition(tx, 'PENDING', now, 'Submitted to network/processing queue');
-    return tx;
+    return structuredClone(tx);
   }
 
   /**
@@ -133,7 +152,7 @@ export class TransactionStateMachine {
     this.assertTransition(tx.state, ['CREATED', 'PENDING'], 'UNDER_REVIEW');
 
     this.recordTransition(tx, 'UNDER_REVIEW', now, reason);
-    return tx;
+    return structuredClone(tx);
   }
 
   /**
@@ -143,6 +162,7 @@ export class TransactionStateMachine {
     const tx = this.getTx(txId);
     if (tx.userId !== userId) throw new Error('Unauthorized: User does not own this transaction');
     this.assertTransition(tx.state, ['CREATED', 'PENDING'], 'CANCELLED');
+    if (tx.txHash) throw new Error('Cannot cancel after broadcast');
 
     // If withdrawal had a hold, reverse the hold back to client spot balance
     if (tx.type === 'WITHDRAWAL' && tx.holdJournalId) {
@@ -151,14 +171,14 @@ export class TransactionStateMachine {
         eventType: 'WITHDRAWAL',
         description: `Release hold for cancelled withdrawal ${tx.id}`,
         postings: [
-          { accountCode: '2102', userId: tx.userId, asset: tx.asset, direction: 'DEBIT', amount: tx.amount },
-          { accountCode: '2101', userId: tx.userId, asset: tx.asset, direction: 'CREDIT', amount: tx.amount },
+          { accountCode: '2102', userId: tx.userId, asset: tx.asset, direction: 'DEBIT', amount: this.holdAmount(tx) },
+          { accountCode: '2101', userId: tx.userId, asset: tx.asset, direction: 'CREDIT', amount: this.holdAmount(tx) },
         ],
       });
     }
 
     this.recordTransition(tx, 'CANCELLED', now, 'Cancelled by user before broadcast');
-    return tx;
+    return structuredClone(tx);
   }
 
   /**
@@ -168,6 +188,13 @@ export class TransactionStateMachine {
     const tx = this.getTx(txId);
     this.assertTransition(tx.state, ['PENDING', 'CONFIRMING'], 'CONFIRMING');
 
+    if (!txHash?.trim() || !Number.isSafeInteger(confirmations) || confirmations < 0) throw new Error('Invalid chain confirmation');
+    if (tx.txHash && tx.txHash !== txHash) throw new Error('Transaction hash changed; requires reconciliation');
+    if (confirmations < tx.currentConfirmations) throw new Error('Confirmation regression; requires reconciliation');
+    const chainKey = JSON.stringify([tx.asset, txHash]);
+    const known = this.chainTransactions.get(chainKey);
+    if (known && known !== tx.id) throw new Error('Chain transaction already associated with another transaction');
+    this.chainTransactions.set(chainKey, tx.id);
     tx.txHash = txHash;
     tx.currentConfirmations = confirmations;
     this.recordTransition(tx, 'CONFIRMING', now, `Confirmations updated: ${confirmations}/${tx.requiredConfirmations}`);
@@ -176,7 +203,7 @@ export class TransactionStateMachine {
     if (tx.currentConfirmations >= tx.requiredConfirmations) {
       return this.completeTransaction(txId, now);
     }
-    return tx;
+    return structuredClone(tx);
   }
 
   /**
@@ -184,38 +211,32 @@ export class TransactionStateMachine {
    */
   public completeTransaction(txId: string, now = Date.now()): ManagedTransaction {
     const tx = this.getTx(txId);
-    this.assertTransition(tx.state, ['CONFIRMING', 'PENDING'], 'COMPLETED');
+    this.assertTransition(tx.state, ['CONFIRMING'], 'COMPLETED');
+    if (!tx.txHash || tx.currentConfirmations < tx.requiredConfirmations) throw new Error('Required confirmations not met');
 
     if (tx.type === 'DEPOSIT') {
-      // Deposit Settlement: Debit Hot Vault (1102/1103) -> Credit Client Spot Balance (2101)
-      const vaultAccount = tx.asset === 'BTC' ? '1101' : tx.asset === 'ONXC' ? '1103' : '1102';
-      const settleJournal = this.ledger.recordJournal({
-        referenceId: `settle-dep-${tx.id}`,
-        eventType: 'DEPOSIT',
-        description: `Credit client spot balance for deposit ${tx.id}`,
-        postings: [
-          { accountCode: vaultAccount, asset: tx.asset, direction: 'DEBIT', amount: tx.amount },
-          { accountCode: '2101', userId: tx.userId, asset: tx.asset, direction: 'CREDIT', amount: tx.amount },
-        ],
+      const settleJournal = this.ledger.processDeposit({
+        txHash: tx.txHash, userId: tx.userId, asset: tx.asset, amount: tx.amount,
       });
       tx.settleJournalId = settleJournal.journalId;
     } else if (tx.type === 'WITHDRAWAL') {
       // Withdrawal Settlement: Debit Locked Margin (2102) -> Credit Hot Vault (1102)
-      const vaultAccount = tx.asset === 'BTC' ? '1101' : tx.asset === 'ONXC' ? '1103' : '1102';
+      const vaultAccount = tx.asset === 'BTC' ? '1101' : tx.asset === 'ONXC' ? '1103' : tx.asset === 'EUR' ? '1301' : '1102';
       const settleJournal = this.ledger.recordJournal({
         referenceId: `settle-wth-${tx.id}`,
         eventType: 'WITHDRAWAL',
         description: `Settled on-chain withdrawal ${tx.id}`,
         postings: [
-          { accountCode: '2102', userId: tx.userId, asset: tx.asset, direction: 'DEBIT', amount: tx.amount },
+          { accountCode: '2102', userId: tx.userId, asset: tx.asset, direction: 'DEBIT', amount: this.holdAmount(tx) },
           { accountCode: vaultAccount, asset: tx.asset, direction: 'CREDIT', amount: tx.amount },
+          ...(parseAmount(tx.fee, true) > 0n ? [{ accountCode: '4101', asset: tx.asset, direction: 'CREDIT' as const, amount: tx.fee }] : []),
         ],
       });
       tx.settleJournalId = settleJournal.journalId;
     }
 
     this.recordTransition(tx, 'COMPLETED', now, 'Transaction finalized and settled');
-    return tx;
+    return structuredClone(tx);
   }
 
   /**
@@ -223,7 +244,8 @@ export class TransactionStateMachine {
    */
   public failTransaction(txId: string, reason: string, now = Date.now()): ManagedTransaction {
     const tx = this.getTx(txId);
-    if (tx.state === 'COMPLETED') throw new Error('Cannot fail an already completed transaction');
+    this.assertTransition(tx.state, ['CREATED', 'PENDING', 'UNDER_REVIEW'], 'FAILED');
+    if (tx.txHash) throw new Error('Cannot release funds after broadcast');
 
     if (tx.type === 'WITHDRAWAL' && tx.holdJournalId && !tx.settleJournalId) {
       this.ledger.recordJournal({
@@ -231,19 +253,24 @@ export class TransactionStateMachine {
         eventType: 'WITHDRAWAL',
         description: `Reversal of hold for failed withdrawal ${tx.id}: ${reason}`,
         postings: [
-          { accountCode: '2102', userId: tx.userId, asset: tx.asset, direction: 'DEBIT', amount: tx.amount },
-          { accountCode: '2101', userId: tx.userId, asset: tx.asset, direction: 'CREDIT', amount: tx.amount },
+          { accountCode: '2102', userId: tx.userId, asset: tx.asset, direction: 'DEBIT', amount: this.holdAmount(tx) },
+          { accountCode: '2101', userId: tx.userId, asset: tx.asset, direction: 'CREDIT', amount: this.holdAmount(tx) },
         ],
       });
     }
 
     tx.failureReason = reason;
     this.recordTransition(tx, 'FAILED', now, reason);
-    return tx;
+    return structuredClone(tx);
   }
 
   public getTransaction(txId: string): ManagedTransaction | undefined {
-    return this.transactions.get(txId);
+    const tx = this.transactions.get(txId);
+    return tx && structuredClone(tx);
+  }
+
+  private holdAmount(tx: ManagedTransaction): string {
+    return formatAmount(parseAmount(tx.amount) + parseAmount(tx.fee, true));
   }
 
   private getTx(txId: string): ManagedTransaction {

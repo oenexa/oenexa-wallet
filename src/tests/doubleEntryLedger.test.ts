@@ -41,7 +41,7 @@ describe('Banking-Grade Double-Entry Ledger & Reconciliation Engine Suite', () =
         description: 'Violating invariant',
         postings: [
           { accountCode: '1101', asset: 'BTC', direction: 'DEBIT', amount: '10.0' },
-          { accountCode: '2101', asset: 'BTC', direction: 'CREDIT', amount: '9.9' }, // Discrepancy 0.1
+          { accountCode: '2101', userId: 'usr_test', asset: 'BTC', direction: 'CREDIT', amount: '9.9' }, // Discrepancy 0.1
         ],
       })
     ).toThrow(/Double-entry invariant violated for BTC/);
@@ -138,13 +138,8 @@ describe('Banking-Grade Double-Entry Ledger & Reconciliation Engine Suite', () =
     expect(driftReport.circuitBreakerTripped).toBe(true);
     expect(reconciler.isWithdrawalPermitted('BTC')).toBe(false);
 
-    // Reset circuit breaker with auditor authorization
-    expect(() => reconciler.resetCircuitBreaker('BTC', 'short_key')).toThrow('Unauthorized');
-    const resetSuccess = reconciler.resetCircuitBreaker(
-      'BTC',
-      'auditor_super_secret_override_key_with_sufficient_length_2026'
-    );
-    expect(resetSuccess).toBe(true);
-    expect(reconciler.isWithdrawalPermitted('BTC')).toBe(true);
+    // No arbitrary string can authorize an override.
+    expect(() => reconciler.resetCircuitBreaker('BTC', 'a'.repeat(64))).toThrow('Unauthorized');
+    expect(reconciler.isWithdrawalPermitted('BTC')).toBe(false);
   });
 });

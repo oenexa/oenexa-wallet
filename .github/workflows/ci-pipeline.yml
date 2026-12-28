@@ -1,4 +1,4 @@
-﻿name: CI Pipeline (oenexa-wallet)
+name: CI Pipeline (oenexa-wallet)
 
 on:
   push:
@@ -21,8 +21,7 @@ jobs:
       - name: Setup Node.js Environment
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-        continue-on-error: true
+          node-version: 24
 
       - name: Validate OpenAPI Specs
         run: |
@@ -50,14 +49,43 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Run Test Suite
         run: |
           if [ -f package.json ]; then
-            npm ci || npm install
-            npm test || true
+            npm ci
+            npm run typecheck
+            npm test
+            npm run build
+            npm audit --audit-level=high
           fi
+
+  postgres-ledger:
+    name: PostgreSQL 17 financial integrity
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-disposable-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: node scripts/provision-test-postgres.mjs
+        env:
+          WALLET_DISPOSABLE_DB: "true"
+          WALLET_PG_TEST_ADMIN_URL: postgresql://postgres:${{ github.run_id }}-${{ github.run_attempt }}-disposable-ci@127.0.0.1:5432/postgres
 
   security-scan:
     name: Security Vulnerability Scan
