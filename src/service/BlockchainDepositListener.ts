@@ -6,6 +6,7 @@
  */
 
 import crypto from 'node:crypto';
+import { parseAmount, assertSupportedAsset } from '../domain/amount.js';
 import type { SupportedAsset } from '../domain/types.js';
 
 export type DepositStatus = 'DETECTED' | 'CONFIRMING' | 'CONFIRMED' | 'REORGED';
@@ -70,28 +71,27 @@ export class BlockchainDepositListener {
     if (!params.destinationAddress || params.destinationAddress.trim() === '') {
       throw new Error('Destination address cannot be empty.');
     }
-    const numAmount = parseFloat(params.amount);
-    if (isNaN(numAmount) || numAmount <= 0) {
-      throw new Error('Deposit amount must be a positive number.');
-    }
+    assertSupportedAsset(params.asset);
+    try { parseAmount(params.amount); } catch { throw new Error('Deposit amount must be a positive number.'); }
+    if (!params.txHash?.trim() || !params.blockHash?.trim() ||
+        !Number.isSafeInteger(params.blockNumber) || params.blockNumber < 0 ||
+        !Number.isSafeInteger(params.currentBlockHeight) || params.currentBlockHeight < 0) throw new Error('Invalid chain observation');
 
     const logIdx = params.logIndex ?? 0;
-    const compositeKey = `${params.network}:${params.txHash}:${logIdx}`;
+    if (!Number.isSafeInteger(logIdx) || logIdx < 0) throw new Error('Invalid log index');
+    const compositeKey = JSON.stringify([params.network, params.txHash, logIdx]);
 
     // Idempotency: Reject already settled duplicates
     if (this.processedTransactions.has(compositeKey)) {
       const existing = this.deposits.get(compositeKey);
       if (existing && existing.status === 'CONFIRMED') {
-        return existing;
+        if (existing.asset !== params.asset || existing.amount !== params.amount || existing.destinationAddress !== params.destinationAddress || existing.blockHash !== params.blockHash) throw new Error('Conflicting deposit observation');
+        return structuredClone(existing);
       }
     }
 
-    const chain = this.CHAIN_RULES[params.network] || {
-      network: params.network,
-      requiredConfirmations: 6,
-      blockTimeMs: 10_000,
-      finalityBlocks: 12,
-    };
+    const chain = Object.hasOwn(this.CHAIN_RULES, params.network) ? this.CHAIN_RULES[params.network] : undefined;
+    if (!chain) throw new Error('Unsupported chain');
 
     const confirmations = Math.max(0, params.currentBlockHeight - params.blockNumber + 1);
     let status: DepositStatus = 'DETECTED';
@@ -120,7 +120,7 @@ export class BlockchainDepositListener {
     };
 
     this.deposits.set(compositeKey, event);
-    return event;
+    return structuredClone(event);
   }
 
   /**
@@ -144,7 +144,7 @@ export class BlockchainDepositListener {
         }
 
         this.deposits.set(key, event);
-        updated.push(event);
+        updated.push(structuredClone(event));
       }
     }
 
@@ -169,7 +169,7 @@ export class BlockchainDepositListener {
           event.status = 'REORGED';
           event.settledAt = undefined;
           this.processedTransactions.delete(key);
-          affected.push(event);
+          affected.push(structuredClone(event));
         }
       }
     }
@@ -184,7 +184,7 @@ export class BlockchainDepositListener {
     const results: IngestedDepositEvent[] = [];
     for (const event of this.deposits.values()) {
       if (event.destinationAddress.toLowerCase() === address.toLowerCase() && event.status !== 'CONFIRMED') {
-        results.push(event);
+        results.push(structuredClone(event));
       }
     }
     return results;

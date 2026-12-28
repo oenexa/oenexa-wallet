@@ -1,114 +1,113 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "OENEXA Wallet & Double-Entry Ledger API",
-    "version": "1.0.0",
-    "description": "Multi-asset custody, balance ledgers, and shielded quantum notes."
+    "title": "OENEXA Wallet Prototype API",
+    "version": "1.1.0",
+    "description": "Read-only fail-closed API; no actual custody or live financial operations."
   },
   "servers": [
     {
-      "url": "https://app.oenexa.com/api/wallet",
-      "description": "API Gateway Wallet Route"
+      "url": "/"
     }
   ],
   "paths": {
-    "/v1/accounts": {
-      "post": {
-        "summary": "Create User Wallet Account",
-        "operationId": "createAccount",
-        "responses": {
-          "201": {
-            "description": "Account created"
-          }
-        }
-      }
-    },
-    "/v1/accounts/{accountId}/balances": {
+    "/health": {
       "get": {
-        "summary": "Fetch Account Balances",
-        "operationId": "getBalances",
-        "parameters": [
-          { "name": "accountId", "in": "path", "required": true, "schema": { "type": "string" } }
-        ],
+        "summary": "Liveness",
         "responses": {
           "200": {
-            "description": "Balance response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BalanceResponse"
-                }
-              }
-            }
+            "description": "Process is running"
           }
         }
       }
     },
-    "/v1/transfers": {
-      "post": {
-        "summary": "Execute Double-Entry Balance Transfer",
-        "operationId": "transferFunds",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TransferRequest"
-              }
-            }
-          }
-        },
+    "/api/health/live": {
+      "get": {
+        "summary": "Liveness",
         "responses": {
           "200": {
-            "description": "Transfer executed"
+            "description": "Process is running"
           }
         }
       }
     },
-    "/v1/shielded/notes": {
-      "post": {
-        "summary": "Mint Shielded Quantum Note",
-        "operationId": "createShieldedNote",
+    "/api/health/ready": {
+      "get": {
+        "summary": "Readiness",
         "responses": {
-          "201": {
-            "description": "Shielded Note Minted"
+          "200": {
+            "description": "Local simulation only"
+          },
+          "503": {
+            "description": "Production integrations unavailable"
           }
         }
       }
-    }
-  },
-  "components": {
-    "schemas": {
-      "BalanceResponse": {
-        "type": "object",
-        "properties": {
-          "accountId": { "type": "string" },
-          "balances": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "asset": { "type": "string" },
-                "available": { "type": "string" },
-                "reserved": { "type": "string" },
-                "total": { "type": "string" }
-              },
-              "required": ["asset", "available", "reserved", "total"]
-            }
+    },
+    "/api/v1/wallet/security/status": {
+      "get": {
+        "summary": "Security and quantum readiness status",
+        "responses": {
+          "200": {
+            "description": "Production and quantum safety status"
           }
-        },
-        "required": ["accountId", "balances"]
-      },
-      "TransferRequest": {
-        "type": "object",
-        "properties": {
-          "sourceAccountId": { "type": "string" },
-          "destinationAccountId": { "type": "string" },
-          "asset": { "type": "string" },
-          "amount": { "type": "string" },
-          "idempotencyKey": { "type": "string" }
-        },
-        "required": ["sourceAccountId", "destinationAccountId", "asset", "amount", "idempotencyKey"]
+        }
+      }
+    },
+    "/api/v1/wallet/config/assets": {
+      "get": {
+        "summary": "Static asset registry (not deposit availability)",
+        "responses": {
+          "200": {
+            "description": "Asset registry; custody disabled"
+          }
+        }
+      }
+    },
+    "/api/v1/wallet/dashboard/bootstrap": {
+      "get": {
+        "summary": "Local-only sample dashboard",
+        "responses": {
+          "200": {
+            "description": "Explicit simulation only"
+          },
+          "400": {
+            "description": "Invalid tab"
+          },
+          "503": {
+            "description": "Disabled"
+          }
+        }
+      }
+    },
+    "/api/v1/wallet/por/latest": {
+      "get": {
+        "summary": "Reserve attestations disabled",
+        "responses": {
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/wallet/withdraw/evaluate": {
+      "post": {
+        "summary": "Financial operation disabled",
+        "responses": {
+          "503": {
+            "description": "Production integrations unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/wallet/transaction/create": {
+      "post": {
+        "summary": "Financial operation disabled",
+        "responses": {
+          "503": {
+            "description": "Production integrations unavailable"
+          }
+        }
       }
     }
   }
