@@ -7,6 +7,7 @@
  */
 
 import crypto from 'node:crypto';
+import { displayAmount, parseAmount } from '../domain/amount.js';
 import type { SupportedAsset } from '../domain/types.js';
 import type { DoubleEntryLedgerService } from './DoubleEntryLedgerService.js';
 import type { MpcVaultService } from './MpcVaultService.js';
@@ -39,11 +40,13 @@ export class ReconciliationEngine {
    */
   public reconcileAsset(asset: SupportedAsset, physicalVaultBalance: number): ReconciliationReport {
     // Total assets recorded on ledger (Account codes starting with '11' or '12')
-    const ledgerAssetBalance = this.computeLedgerAssetBalance(asset);
-    const delta = Math.abs(ledgerAssetBalance - physicalVaultBalance);
-
-    // Tolerance threshold: 0.00000001
-    const isBalanced = delta <= 0.00000001;
+    if (!Number.isFinite(physicalVaultBalance) || physicalVaultBalance < 0) throw new Error('Invalid observed balance');
+    const ledgerUnits = this.ledger.getVaultAssetUnits(asset);
+    const physicalUnits = parseAmount(physicalVaultBalance.toFixed(8), true);
+    const difference = ledgerUnits - physicalUnits;
+    const ledgerAssetBalance = displayAmount(ledgerUnits);
+    const delta = displayAmount(difference < 0n ? -difference : difference);
+    const isBalanced = difference === 0n;
     const circuitBreakerTripped = !isBalanced;
 
     if (circuitBreakerTripped) {
@@ -79,29 +82,19 @@ export class ReconciliationEngine {
    * Asserts whether withdrawals are permitted or halted due to circuit breaker trip
    */
   public isWithdrawalPermitted(asset: SupportedAsset): boolean {
-    return !this.circuitBreakers.get(asset);
+    return this.circuitBreakers.get(asset) === false;
   }
 
   /**
    * Resets circuit breaker after human compliance/auditor review
    */
   public resetCircuitBreaker(asset: SupportedAsset, auditorAuthorizationKey: string): boolean {
-    if (!auditorAuthorizationKey || auditorAuthorizationKey.length < 32) {
-      throw new Error('Unauthorized: Valid auditor authorization key required to reset circuit breaker.');
-    }
-    this.circuitBreakers.set(asset, false);
-    return true;
+    // No trusted auditor authorization integration exists; never accept arbitrary strings.
+    throw new Error('Unauthorized: auditor authorization provider unavailable');
   }
 
   public getLatestReports(): ReconciliationReport[] {
     return this.reports.slice(0, 50);
   }
 
-  private computeLedgerAssetBalance(asset: SupportedAsset): number {
-    // For ledger asset accounts (1101, 1102, 1103, 1201), Debits increase balance, Credits decrease balance
-    let total = 0;
-    // We compute total client liabilities + equity reserve buffer to reflect total assets
-    const liabilities = this.ledger.getTotalClientLiabilities(asset);
-    return liabilities;
-  }
 }

@@ -1,27 +1,35 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { PostQuantumAuthorization, approvalPayload } from '../security/PostQuantumAuthorization.js';
 import { describe, it, expect } from 'vitest';
 import { MpcVaultService } from '../service/MpcVaultService.js';
 import { BlockchainDepositListener } from '../service/BlockchainDepositListener.js';
 import { ProofOfReservesService, type UserLiabilityRecord } from '../service/ProofOfReservesService.js';
 
 describe('Institutional MPC Custody & Vault Tiering Suite', () => {
-  it('derives unique deterministic addresses per asset with post-quantum binding', () => {
+  it('returns non-depositable simulation identifiers per asset', () => {
     const mpc = new MpcVaultService();
     const btcAddr = mpc.deriveDepositAddress('usr_alice', 'BTC');
     const ethAddr = mpc.deriveDepositAddress('usr_alice', 'ETH');
     const onxcAddr = mpc.deriveDepositAddress('usr_alice', 'ONXC');
 
-    expect(btcAddr.address.startsWith('bc1q')).toBe(true);
-    expect(ethAddr.address.startsWith('0x')).toBe(true);
-    expect(onxcAddr.network).toContain('Oenexa Layer-1');
-    expect(onxcAddr.postQuantumKeyBinding?.startsWith('pq_')).toBe(true);
+    expect(btcAddr.address.startsWith('demo_')).toBe(true);
+    expect(ethAddr.address).not.toBe(btcAddr.address);
+    expect(onxcAddr.network).toBe('SIMULATION_ONLY');
+    expect(onxcAddr.postQuantumKeyBinding).toBeUndefined();
 
     // Deterministic: subsequent calls yield identical address
     const btcAgain = mpc.deriveDepositAddress('usr_alice', 'BTC');
     expect(btcAgain.address).toBe(btcAddr.address);
   });
 
-  it('enforces 2-of-3 MPC threshold signing and KYC tier policies', () => {
-    const mpc = new MpcVaultService();
+  it('requires distinct ML-DSA-65 signatures and never fabricates a chain signature', () => {
+    const a = generateKeyPairSync('ml-dsa-65');
+    const b = generateKeyPairSync('ml-dsa-65');
+    const c = generateKeyPairSync('ml-dsa-65');
+    const pem = (key: typeof a.publicKey) => key.export({ type: 'spki', format: 'pem' }) as string;
+    const mpc = new MpcVaultService(new PostQuantumAuthorization({
+      EXCHANGE_KMS: pem(a.publicKey), CO_SIGNER_POLICY: pem(b.publicKey), DISASTER_RECOVERY_CUSTODIAN: pem(c.publicKey),
+    }));
 
     // Hot tier withdrawal: $5,000 USDT (KYC 1 sufficient)
     const session = mpc.initiateWithdrawalSession({
@@ -35,14 +43,16 @@ describe('Institutional MPC Custody & Vault Tiering Suite', () => {
     expect(session.status).toBe('INITIATED');
     expect(session.tier).toBe('HOT');
 
-    // Share 1: KMS
-    mpc.submitKeyShare(session.sessionId, 'EXCHANGE_KMS');
-    expect(session.status).toBe('INITIATED');
-
-    // Share 2: Co-Signer -> Reaches Quorum
-    mpc.submitKeyShare(session.sessionId, 'CO_SIGNER_POLICY');
-    expect(session.status).toBe('SIGNED');
-    expect(session.txHash?.startsWith('0x')).toBe(true);
+    expect(() => mpc.submitKeyShare(session.sessionId, 'EXCHANGE_KMS')).toThrow(/Invalid/);
+    const first = sign(null, approvalPayload(session, 'EXCHANGE_KMS'), a.privateKey);
+    expect(mpc.submitKeyShare(session.sessionId, 'EXCHANGE_KMS', first).status).toBe('INITIATED');
+    expect(() => mpc.submitKeyShare(session.sessionId, 'EXCHANGE_KMS', first)).toThrow(/Duplicate/);
+    const wrong = sign(null, approvalPayload({ ...session, amount: '1' }, 'CO_SIGNER_POLICY'), b.privateKey);
+    expect(() => mpc.submitKeyShare(session.sessionId, 'CO_SIGNER_POLICY', wrong)).toThrow(/Invalid/);
+    const second = sign(null, approvalPayload(session, 'CO_SIGNER_POLICY'), b.privateKey);
+    const result = mpc.submitKeyShare(session.sessionId, 'CO_SIGNER_POLICY', second);
+    expect(result.status).toBe('QUORUM_REACHED');
+    expect(result.txHash).toBeUndefined();
   });
 
   it('rejects cold-tier withdrawal if user lacks required KYC tier', () => {
@@ -227,7 +237,8 @@ describe('Proof of Reserves Merkle Solvency Engine Suite', () => {
     });
 
     expect(attestation.reserveRatioPercentage).toBe(117.0);
-    expect(attestation.auditorSignature).toHaveLength(64);
+    expect(attestation.auditorSignature).toBeNull();
+    expect(attestation.status).toBe('UNVERIFIED_SIMULATION');
     expect(por.getLatestAttestation()?.epochId).toBe(attestation.epochId);
   });
 

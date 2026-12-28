@@ -1,4 +1,4 @@
-﻿apiVersion: apps/v1
+apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: oenexa-wallet
@@ -6,7 +6,7 @@ metadata:
     app.kubernetes.io/name: oenexa-wallet
     app.kubernetes.io/part-of: oenexa
 spec:
-  replicas: 2
+  replicas: 1
   selector:
     matchLabels:
       app: oenexa-wallet
@@ -19,17 +19,17 @@ spec:
         - name: oenexa-wallet
           image: oenexa/
           ports:
-            - containerPort: 8080
+            - containerPort: 8089
           readinessProbe:
             httpGet:
               path: /api/health/ready
-              port: 8080
+              port: 8089
             initialDelaySeconds: 5
             periodSeconds: 10
           livenessProbe:
             httpGet:
               path: /api/health/live
-              port: 8080
+              port: 8089
             initialDelaySeconds: 15
             periodSeconds: 20
           resources:

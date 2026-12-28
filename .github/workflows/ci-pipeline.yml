@@ -1,4 +1,4 @@
-﻿name: CI Pipeline (oenexa-wallet)
+name: CI Pipeline (oenexa-wallet)
 
 on:
   push:
@@ -21,8 +21,7 @@ jobs:
       - name: Setup Node.js Environment
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-        continue-on-error: true
+          node-version: 24
 
       - name: Validate OpenAPI Specs
         run: |
@@ -50,13 +49,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Run Test Suite
         run: |
           if [ -f package.json ]; then
-            npm ci || npm install
-            npm test || true
+            npm ci
+            npm run typecheck
+            npm test
+            npm run build
+            npm audit --audit-level=high
           fi
 
   security-scan:

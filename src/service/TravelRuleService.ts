@@ -45,7 +45,8 @@ export interface TravelRuleMessage {
   isTravelRuleApplicable: boolean; // FATF Threshold >= 1000 USD
   originator: Ivms101Originator;
   beneficiary: Ivms101Beneficiary;
-  signature: string;
+  signature: null;
+  simulated: true;
   timestamp: string;
 }
 
@@ -136,7 +137,8 @@ export class TravelRuleService {
         ],
         accountNumbers: [params.beneficiaryAddress],
       },
-      signature: `SIG_TRISA_ED25519_${params.transferId}_${Date.now()}`,
+      signature: null,
+      simulated: true,
       timestamp: new Date().toISOString(),
     };
 

@@ -6,6 +6,7 @@
  */
 
 import crypto from 'node:crypto';
+import { assertSupportedAsset, parseAmount, formatAmount, displayAmount } from '../domain/amount.js';
 import type { SupportedAsset } from '../domain/types.js';
 
 export type PostingDirection = 'DEBIT' | 'CREDIT';
@@ -45,6 +46,7 @@ export class DoubleEntryLedgerService {
   private journals = new Map<string, FinancialJournalRecord>(); // journalId -> journal
   private referenceIndex = new Map<string, string>(); // referenceId -> journalId (idempotency)
   private postings: LedgerPostingRecord[] = [];
+  private balances = new Map<string, bigint>();
 
   // Standard Banking Chart of Accounts
   public static readonly COA: Record<string, ChartOfAccount> = {
@@ -68,41 +70,45 @@ export class DoubleEntryLedgerService {
     description: string;
     postings: PostingInput[];
   }): FinancialJournalRecord {
-    // 1. Idempotency Check
-    if (this.referenceIndex.has(params.referenceId)) {
-      const existingId = this.referenceIndex.get(params.referenceId)!;
-      return this.journals.get(existingId)!;
+    if (!params.referenceId || !Array.isArray(params.postings) || params.postings.length < 2) {
+      throw new Error('Double-entry accounting requires a reference and at least two balanced postings.');
     }
-
-    if (params.postings.length < 2) {
-      throw new Error('Double-entry accounting requires at least two balanced postings.');
-    }
-
-    // 2. Cryptographic Validation & Invariant Check per Asset: SUM(Debits) === SUM(Credits)
-    const assetTotals = new Map<SupportedAsset, { debit: number; credit: number }>();
-
+    const assetTotals = new Map<SupportedAsset, { debit: bigint; credit: bigint }>();
+    const changes = new Map<string, bigint>();
     for (const post of params.postings) {
-      const amount = parseFloat(post.amount);
-      if (isNaN(amount) || amount <= 0) {
-        throw new Error(`Invalid posting amount '${post.amount}': must be greater than zero.`);
-      }
-
-      const current = assetTotals.get(post.asset) || { debit: 0, credit: 0 };
-      if (post.direction === 'DEBIT') {
-        current.debit += amount;
-      } else {
-        current.credit += amount;
-      }
-      assetTotals.set(post.asset, current);
+      assertSupportedAsset(post.asset);
+      const account = Object.hasOwn(DoubleEntryLedgerService.COA, post.accountCode)
+        ? DoubleEntryLedgerService.COA[post.accountCode] : undefined;
+      if (!account || !['DEBIT', 'CREDIT'].includes(post.direction)) throw new Error('Invalid ledger posting');
+      if (account.category === 'LIABILITY' && !post.userId?.trim()) throw new Error('Client liability requires userId');
+      if (account.category !== 'LIABILITY' && post.userId !== undefined) throw new Error('Operating account cannot have userId');
+      const amount = parseAmount(post.amount);
+      const totals = assetTotals.get(post.asset) ?? { debit: 0n, credit: 0n };
+      if (post.direction === 'DEBIT') totals.debit += amount;
+      else totals.credit += amount;
+      assetTotals.set(post.asset, totals);
+      const key = this.balanceKey(post.accountCode, post.asset, post.userId);
+      changes.set(key, (changes.get(key) ?? 0n) + (post.direction === account.normalBalance ? amount : -amount));
+    }
+    for (const [asset, totals] of assetTotals) {
+      if (totals.debit !== totals.credit) throw new Error(`Double-entry invariant violated for ${asset}`);
     }
 
-    for (const [asset, totals] of assetTotals.entries()) {
-      const diff = Math.abs(totals.debit - totals.credit);
-      // Precision tolerance: 0.0000000001 (10 decimal places)
-      if (diff > 0.0000000001) {
-        throw new Error(
-          `Double-entry invariant violated for ${asset}: Total Debits (${totals.debit.toFixed(8)}) != Total Credits (${totals.credit.toFixed(8)}). Delta: ${diff.toFixed(8)}`
-        );
+    const existingId = this.referenceIndex.get(params.referenceId);
+    if (existingId) {
+      const existing = this.journals.get(existingId)!;
+      const fingerprint = (p: PostingInput) => JSON.stringify([p.accountCode, p.userId ?? null, p.asset, p.direction, formatAmount(parseAmount(p.amount))]);
+      if (existing.eventType !== params.eventType || JSON.stringify(existing.postings.map(fingerprint)) !== JSON.stringify(params.postings.map(fingerprint))) {
+        throw new Error('Idempotency conflict: reference already used for different postings');
+      }
+      return structuredClone(existing);
+    }
+
+    // Check net changes before committing any posting. Both available and held client liabilities must stay nonnegative.
+    for (const [key, change] of changes) {
+      const [code] = JSON.parse(key) as [string];
+      if (DoubleEntryLedgerService.COA[code].category === 'LIABILITY' && (this.balances.get(key) ?? 0n) + change < 0n) {
+        throw new Error('Insufficient funds: client liability cannot become negative');
       }
     }
 
@@ -129,8 +135,9 @@ export class DoubleEntryLedgerService {
     this.journals.set(journalId, journal);
     this.referenceIndex.set(params.referenceId, journalId);
     this.postings.push(...createdPostings);
+    for (const [key, delta] of changes) this.balances.set(key, (this.balances.get(key) ?? 0n) + delta);
 
-    return journal;
+    return structuredClone(journal);
   }
 
   /**
@@ -143,7 +150,7 @@ export class DoubleEntryLedgerService {
     amount: string;
     vaultAccountCode?: string;
   }): FinancialJournalRecord {
-    const vaultCode = params.vaultAccountCode || (params.asset === 'BTC' ? '1101' : params.asset === 'ONXC' ? '1103' : '1102');
+    const vaultCode = params.vaultAccountCode || (params.asset === 'BTC' ? '1101' : params.asset === 'ONXC' ? '1103' : params.asset === 'EUR' ? '1301' : '1102');
 
     return this.recordJournal({
       referenceId: `dep_${params.txHash}`,
@@ -178,21 +185,18 @@ export class DoubleEntryLedgerService {
     feeAmount?: string;
     vaultAccountCode?: string;
   }): FinancialJournalRecord {
-    const userBal = this.getUserBalance(params.userId, params.asset);
-    const totalDeducted = parseFloat(params.amount) + (params.feeAmount ? parseFloat(params.feeAmount) : 0);
+    const amount = parseAmount(params.amount);
+    const fee = parseAmount(params.feeAmount ?? '0', true);
+    const totalDeducted = amount + fee;
 
-    if (userBal < totalDeducted) {
-      throw new Error(`Insufficient funds: requested ${totalDeducted} ${params.asset}, available ${userBal} ${params.asset}`);
-    }
-
-    const vaultCode = params.vaultAccountCode || (params.asset === 'BTC' ? '1101' : params.asset === 'ONXC' ? '1103' : '1102');
+    const vaultCode = params.vaultAccountCode || (params.asset === 'BTC' ? '1101' : params.asset === 'ONXC' ? '1103' : params.asset === 'EUR' ? '1301' : '1102');
     const postings: PostingInput[] = [
       {
         accountCode: '2101', // Client Spot Balance Liability
         userId: params.userId,
         asset: params.asset,
         direction: 'DEBIT', // Liability decreases with Debit
-        amount: totalDeducted.toString(),
+        amount: formatAmount(totalDeducted),
       },
       {
         accountCode: vaultCode,
@@ -202,12 +206,12 @@ export class DoubleEntryLedgerService {
       },
     ];
 
-    if (params.feeAmount && parseFloat(params.feeAmount) > 0) {
+    if (fee > 0n) {
       postings.push({
         accountCode: '4101', // Revenue account
         asset: params.asset,
         direction: 'CREDIT', // Revenue increases with Credit
-        amount: params.feeAmount,
+        amount: formatAmount(fee),
       });
     }
 
@@ -219,39 +223,42 @@ export class DoubleEntryLedgerService {
     });
   }
 
-  /**
-   * Derives real-time user balance by summing immutable postings
-   */
-  public getUserBalance(userId: string, asset: SupportedAsset): number {
-    let balance = 0;
-    for (const post of this.postings) {
-      if (post.userId === userId && post.asset === asset) {
-        // Liabilities (Client Balances): Credits increase balance, Debits decrease balance
-        if (post.direction === 'CREDIT') {
-          balance += parseFloat(post.amount);
-        } else {
-          balance -= parseFloat(post.amount);
-        }
-      }
-    }
-    return Math.max(0, parseFloat(balance.toFixed(8)));
+  private balanceKey(code: string, asset: SupportedAsset, userId?: string): string {
+    return JSON.stringify([code, asset, userId ?? null]);
   }
 
-  /**
-   * Computes exchange total liabilities per asset (for Proof of Reserves Merkle trees)
-   */
-  public getTotalClientLiabilities(asset: SupportedAsset): number {
-    let total = 0;
-    for (const post of this.postings) {
-      if (post.accountCode === '2101' && post.asset === asset) {
-        if (post.direction === 'CREDIT') {
-          total += parseFloat(post.amount);
-        } else {
-          total -= parseFloat(post.amount);
-        }
-      }
+  public getAvailableUnits(userId: string, asset: SupportedAsset): bigint {
+    return this.balances.get(this.balanceKey('2101', asset, userId)) ?? 0n;
+  }
+
+  public getLockedUnits(userId: string, asset: SupportedAsset): bigint {
+    return this.balances.get(this.balanceKey('2102', asset, userId)) ?? 0n;
+  }
+
+  public getUserBalance(userId: string, asset: SupportedAsset): number {
+    return displayAmount(this.getAvailableUnits(userId, asset));
+  }
+
+  public getTotalClientLiabilityUnits(asset: SupportedAsset): bigint {
+    let total = 0n;
+    for (const [key, balance] of this.balances) {
+      const [code, currency] = JSON.parse(key) as [string, string];
+      if ((code === '2101' || code === '2102') && currency === asset) total += balance;
     }
-    return Math.max(0, parseFloat(total.toFixed(8)));
+    return total;
+  }
+
+  public getTotalClientLiabilities(asset: SupportedAsset): number {
+    return displayAmount(this.getTotalClientLiabilityUnits(asset));
+  }
+
+  public getVaultAssetUnits(asset: SupportedAsset): bigint {
+    let total = 0n;
+    for (const [key, balance] of this.balances) {
+      const [code, currency] = JSON.parse(key) as [string, string];
+      if (currency === asset && DoubleEntryLedgerService.COA[code].category === 'ASSET') total += balance;
+    }
+    return total;
   }
 
   public getJournalCount(): number {

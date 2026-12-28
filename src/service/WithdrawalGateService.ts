@@ -55,6 +55,9 @@ export interface DepositRescanTicket {
 }
 
 export class WithdrawalGateService {
+  /** Trusted verifier must validate a fresh action-bound MFA challenge. Default denies. */
+  constructor(private readonly verifyMfa: (request: Readonly<WithdrawalRequest>) => boolean = () => false) {}
+
   private addressBook = new Map<string, WhitelistedAddress>(); // key: `${userId}:${address}`
   private securityProfiles = new Map<string, UserSecurityProfile>();
   private rescanTickets = new Map<string, DepositRescanTicket>();
@@ -69,7 +72,7 @@ export class WithdrawalGateService {
   };
 
   public setUserSecurityProfile(profile: UserSecurityProfile): void {
-    this.securityProfiles.set(profile.userId, profile);
+    this.securityProfiles.set(profile.userId, structuredClone(profile));
   }
 
   public whitelistAddress(
@@ -80,9 +83,9 @@ export class WithdrawalGateService {
     label: string,
     now = Date.now()
   ): WhitelistedAddress {
-    const key = `${userId}:${address.toLowerCase()}`;
+    const key = JSON.stringify([userId, asset.toUpperCase(), network.toUpperCase(), address]);
     const entry: WhitelistedAddress = {
-      address: address.toLowerCase(),
+      address,
       asset: asset.toUpperCase(),
       network: network.toUpperCase(),
       label,
@@ -91,16 +94,16 @@ export class WithdrawalGateService {
       isWhitelisted: true,
     };
     this.addressBook.set(key, entry);
-    return entry;
+    return structuredClone(entry);
   }
 
   public evaluateWithdrawal(req: WithdrawalRequest, now = Date.now()): WithdrawalGateResult {
-    const profile = this.securityProfiles.get(req.userId) || {
-      userId: req.userId,
-      tier: 'TIER_1',
-      mfaEnabled: true,
-      dailyWithdrawnUsd: 0,
-    };
+    const profile = this.securityProfiles.get(req.userId);
+    if (!profile || !Number.isFinite(req.amountUsd) || req.amountUsd <= 0 ||
+        !Number.isFinite(profile.dailyWithdrawnUsd) || profile.dailyWithdrawnUsd < 0 ||
+        typeof req.destinationAddress !== 'string' || typeof req.asset !== 'string' || typeof req.network !== 'string') {
+      return { decision: 'BLOCK', allowed: false, reason: 'INVALID_OR_UNVERIFIED_REQUEST' };
+    }
 
     // 1. Anti-Phishing Code Verification
     if (profile.antiPhishingCode && req.antiPhishingCodeProvided !== profile.antiPhishingCode) {
@@ -112,7 +115,7 @@ export class WithdrawalGateService {
     }
 
     // 2. Step-up MFA Requirement
-    if (!profile.mfaEnabled || !req.mfaCodeProvided) {
+    if (!profile.mfaEnabled || !req.mfaCodeProvided || !this.verifyMfa(req)) {
       return {
         decision: 'BLOCK',
         allowed: false,
@@ -121,7 +124,7 @@ export class WithdrawalGateService {
     }
 
     // 3. Address Whitelist & Cooling-Off Gate
-    const key = `${req.userId}:${req.destinationAddress.toLowerCase()}`;
+    const key = JSON.stringify([req.userId, req.asset.toUpperCase(), req.network.toUpperCase(), req.destinationAddress]);
     const whitelisted = this.addressBook.get(key);
     if (!whitelisted || !whitelisted.isWhitelisted) {
       return {
@@ -142,7 +145,7 @@ export class WithdrawalGateService {
     }
 
     // 4. Daily Tier Limits
-    const dailyCap = this.TIER_LIMITS_USD[profile.tier] ?? 10_000;
+    const dailyCap = this.TIER_LIMITS_USD[profile.tier] ?? 0;
     if (profile.dailyWithdrawnUsd + req.amountUsd > dailyCap) {
       return {
         decision: 'BLOCK',
@@ -155,7 +158,7 @@ export class WithdrawalGateService {
     if (req.amountUsd >= 50_000) {
       return {
         decision: 'MANUAL_REVIEW',
-        allowed: true,
+        allowed: false,
         reason: 'LARGE_NOTIONAL: Amount >= $50,000 flagged for 4-eyes treasury officer approval',
       };
     }

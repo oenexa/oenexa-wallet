@@ -1,209 +1,108 @@
-import crypto from 'node:crypto';
-import {
-  createCloudEvent,
-  EventTypes,
-  type CloudEvent,
-  type WalletDepositDetectedPayload,
-} from '../domain/events.js';
-import type {
-  WalletAccount,
-  AssetBalance,
-  LedgerEntry,
-  ShieldedNote,
-  SupportedAsset,
-} from '../domain/types.js';
+import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { createCloudEvent, EventTypes, type CloudEvent, type WalletDepositDetectedPayload } from '../domain/events.js';
+import { parseAmount, formatAmount, assertSupportedAsset } from '../domain/amount.js';
+import type { WalletAccount, AssetBalance, LedgerEntry, ShieldedNote, SupportedAsset } from '../domain/types.js';
+import { DoubleEntryLedgerService } from './DoubleEntryLedgerService.js';
 
+/** In-memory compatibility facade. Uses the shared ledger; never broadcasts or receives real money. */
 export class WalletService {
   private accounts = new Map<string, WalletAccount>();
-  private ledgers = new Map<string, LedgerEntry[]>(); // accountId -> entries
-  private shieldedNotes = new Map<string, ShieldedNote>(); // commitment -> note
+  private owners = new Map<string, string>();
   private outbox: CloudEvent<any>[] = [];
+  private depositResults = new Map<string, { entry: LedgerEntry; event: CloudEvent<any> }>();
 
-  /**
-   * Creates a sovereign wallet account for a user
-   */
+  constructor(private readonly ledger = new DoubleEntryLedgerService()) {}
+
   public createAccount(userId: string): { account: WalletAccount; event: CloudEvent<any> } {
-    const accountId = `wlt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const address = `0x${crypto.randomBytes(20).toString('hex')}`;
-
+    if (!userId?.trim() || this.owners.has(userId)) throw new Error('Invalid user or account already exists');
     const account: WalletAccount = {
-      id: accountId,
-      userId,
-      address,
-      createdAt: new Date().toISOString(),
+      id: 'wlt_' + randomUUID(), userId, address: 'demo_' + randomUUID(), createdAt: new Date().toISOString(),
     };
-
     this.accounts.set(account.id, account);
-    this.ledgers.set(account.id, []);
-
+    this.owners.set(userId, account.id);
     const event = createCloudEvent({
-      type: EventTypes.WALLET_ACCOUNT_CREATED,
-      source: 'https://api.oenexa.com/v1/wallet',
-      data: { accountId: account.id, userId, address: account.address },
-      subject: userId,
+      type: EventTypes.WALLET_ACCOUNT_CREATED, source: 'https://api.oenexa.com/v1/wallet',
+      data: { accountId: account.id, userId, address: account.address, simulated: true }, subject: userId,
     });
-
     this.outbox.push(event);
-    return { account, event };
+    return structuredClone({ account, event });
   }
 
-  /**
-   * Records a detected on-chain or fiat deposit (Credit)
-   */
+  private owner(accountId: string): string {
+    const account = this.accounts.get(accountId);
+    if (!account) throw new Error('Wallet account not found');
+    return account.userId;
+  }
+
   public recordDeposit(params: {
-    accountId: string;
-    asset: SupportedAsset;
-    amount: string;
-    txHash: string;
-    confirmations: number;
+    accountId: string; asset: SupportedAsset; amount: string; txHash: string; confirmations: number;
   }): { entry: LedgerEntry; event: CloudEvent<any> } {
-    const depAmount = parseFloat(params.amount);
-    if (isNaN(depAmount) || depAmount <= 0) {
-      throw new Error('Deposit amount must be greater than zero.');
-    }
-    const account = this.accounts.get(params.accountId);
-    if (!account) {
-      throw new Error(`Wallet account '${params.accountId}' not found.`);
-    }
-
+    const userId = this.owner(params.accountId);
+    assertSupportedAsset(params.asset);
+    try { parseAmount(params.amount); } catch { throw new Error('Deposit amount must be greater than zero.'); }
+    if (!params.txHash?.trim() || !Number.isSafeInteger(params.confirmations) || params.confirmations < 1) throw new Error('Invalid deposit observation');
+    const journal = this.ledger.processDeposit({ ...params, userId });
+    const previous = this.depositResults.get(journal.journalId);
+    if (previous) return structuredClone(previous);
     const entry: LedgerEntry = {
-      id: `led_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
-      accountId: account.id,
-      asset: params.asset,
-      type: 'CREDIT',
-      amount: params.amount,
-      referenceId: params.txHash,
-      timestamp: new Date().toISOString(),
+      id: journal.postings[1].postingId, accountId: params.accountId, asset: params.asset,
+      type: 'CREDIT', amount: params.amount, referenceId: params.txHash, timestamp: journal.timestamp,
     };
-
-    this.ledgers.get(account.id)?.push(entry);
-
     const payload: WalletDepositDetectedPayload = {
-      accountId: account.id,
-      asset: params.asset,
-      amount: params.amount,
-      txHash: params.txHash,
-      confirmations: params.confirmations,
+      accountId: params.accountId, asset: params.asset, amount: params.amount,
+      txHash: params.txHash, confirmations: params.confirmations,
     };
-
     const event = createCloudEvent({
-      type: EventTypes.WALLET_DEPOSIT_DETECTED,
-      source: 'https://api.oenexa.com/v1/wallet',
-      data: payload,
-      subject: account.id,
+      type: EventTypes.WALLET_DEPOSIT_DETECTED, source: 'https://api.oenexa.com/v1/wallet',
+      data: { ...payload, simulated: true }, subject: params.accountId,
     });
-
     this.outbox.push(event);
-    return { entry, event };
+    this.depositResults.set(journal.journalId, { entry, event });
+    return structuredClone({ entry, event });
   }
 
-  /**
-   * Calculates net balance from immutable ledger entries (Credit - Debit)
-   */
   public getBalance(accountId: string, asset: SupportedAsset): AssetBalance {
-    const entries = this.ledgers.get(accountId) || [];
-    let net = 0;
-
-    for (const entry of entries) {
-      if (entry.asset === asset) {
-        const val = parseFloat(entry.amount);
-        if (entry.type === 'CREDIT') {
-          net += val;
-        } else {
-          net -= val;
-        }
-      }
-    }
-
-    return {
-      asset,
-      available: net.toFixed(4),
-      locked: '0.0000',
-      total: net.toFixed(4),
-    };
+    const userId = this.owner(accountId);
+    assertSupportedAsset(asset);
+    const available = this.ledger.getAvailableUnits(userId, asset);
+    const locked = this.ledger.getLockedUnits(userId, asset);
+    return { asset, available: formatAmount(available), locked: formatAmount(locked), total: formatAmount(available + locked) };
   }
 
-  /**
-   * Executes a withdrawal request (Debit)
-   */
   public withdraw(params: {
-    accountId: string;
-    asset: SupportedAsset;
-    amount: string;
-    destinationAddress: string;
+    accountId: string; asset: SupportedAsset; amount: string; destinationAddress: string;
   }): { entry: LedgerEntry; event: CloudEvent<any> } {
-    const bal = this.getBalance(params.accountId, params.asset);
-    const requested = parseFloat(params.amount);
-    const available = parseFloat(bal.available);
-
-    if (isNaN(requested) || requested <= 0) {
-      throw new Error('Withdrawal amount must be greater than zero.');
-    }
-    if (requested > available) {
-      throw new Error(`Insufficient funds: requested ${requested} ${params.asset}, available ${available} ${params.asset}.`);
-    }
-
+    const userId = this.owner(params.accountId);
+    assertSupportedAsset(params.asset);
+    try { parseAmount(params.amount); } catch { throw new Error('Withdrawal amount must be greater than zero.'); }
+    if (!params.destinationAddress?.trim()) throw new Error('Destination required');
+    const referenceId = 'wd_' + randomUUID();
+    const journal = this.ledger.processWithdrawal({ ...params, userId, withdrawalId: referenceId });
     const entry: LedgerEntry = {
-      id: `led_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
-      accountId: params.accountId,
-      asset: params.asset,
-      type: 'DEBIT',
-      amount: params.amount,
-      referenceId: `wd_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
-      timestamp: new Date().toISOString(),
+      id: journal.postings[0].postingId, accountId: params.accountId, asset: params.asset,
+      type: 'DEBIT', amount: params.amount, referenceId, timestamp: journal.timestamp,
     };
-
-    this.ledgers.get(params.accountId)?.push(entry);
-
     const event = createCloudEvent({
-      type: EventTypes.WALLET_WITHDRAWAL_SETTLED,
-      source: 'https://api.oenexa.com/v1/wallet',
-      data: {
-        accountId: params.accountId,
-        asset: params.asset,
-        amount: params.amount,
-        destinationAddress: params.destinationAddress,
-        ledgerId: entry.id,
-      },
-      subject: params.accountId,
+      type: EventTypes.WALLET_WITHDRAWAL_SETTLED, source: 'https://api.oenexa.com/v1/wallet',
+      data: { ...params, ledgerId: entry.id, simulated: true }, subject: params.accountId,
     });
-
     this.outbox.push(event);
-    return { entry, event };
+    return structuredClone({ entry, event });
   }
 
-  /**
-   * Creates a Quantum Shielded Note commitment
-   */
-  public createShieldedNote(params: {
-    accountId: string;
-    asset: SupportedAsset;
-    amount: string;
-  }): ShieldedNote {
-    const nullifier = crypto.randomBytes(32).toString('hex');
-    const secretTrapdoor = crypto.randomBytes(32).toString('hex');
-
-    const commitment = crypto
-      .createHash('sha256')
-      .update(`${params.asset}:${params.amount}:${nullifier}:${secretTrapdoor}`)
-      .digest('hex');
-
-    const nullifierHash = crypto.createHash('sha256').update(nullifier).digest('hex');
-
-    const note: ShieldedNote = {
-      commitment,
-      nullifierHash,
-      asset: params.asset,
-      amount: params.amount,
-      timestamp: new Date().toISOString(),
-      spent: false,
+  /** Hash commitment demo ONLY; no funded note, ZK proof, or spend mechanism. */
+  public createShieldedNote(params: { accountId: string; asset: SupportedAsset; amount: string }): ShieldedNote {
+    this.owner(params.accountId);
+    assertSupportedAsset(params.asset);
+    const amount = formatAmount(parseAmount(params.amount));
+    const nullifier = randomBytes(32);
+    const trapdoor = randomBytes(32);
+    return {
+      commitment: createHash('sha256').update('oenexa.demo.note.v1').update(JSON.stringify([params.accountId, params.asset, amount])).update(nullifier).update(trapdoor).digest('hex'),
+      nullifierHash: createHash('sha256').update(nullifier).digest('hex'),
+      asset: params.asset, amount, timestamp: new Date().toISOString(), spent: false, simulated: true,
     };
-
-    this.shieldedNotes.set(commitment, note);
-    return note;
   }
 
-  public getOutbox(): CloudEvent<any>[] {
-    return [...this.outbox];
-  }
+  public getOutbox(): CloudEvent<any>[] { return structuredClone(this.outbox); }
 }
