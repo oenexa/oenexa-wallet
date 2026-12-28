@@ -20,7 +20,7 @@ Review scope: source snapshot `f58cd0dd3dced352bfb896ffc20f7e62a1ea9bee` (main) 
 | High | ReconciliationEngine: used liabilities instead of vault assets; arbitrary long reset string; withdrawals allowed without reconciliation | Vault asset totals, exact delta at current precision, default deny until observation, no fake reset authorization. External balance evidence and approval flow still missing |
 | High | BlockchainDepositListener: malformed amounts, unsupported networks, mutable returned records | Strict positive amounts, chain/height/log checks and copies. Still a simulator; approved monitored-address checks, canonical node evidence, per-network event identities and durable reorg reversal need implementation |
 | High | TravelRuleService: timestamp string claimed Ed25519 signature | Removed fake signature, marked message simulated. No real IVMS exchange, encrypted transport, jurisdiction-specific compliance or source validation |
-| High | CI: tests explicitly ignored failures | Strict install, typecheck, tests and build; deployment runtime aligned to native crypto. Dependency audit, image signing, protection rules, independent scanning and infrastructure checks remain gates |
+| High | CI: tests explicitly ignored failures | Strict install, typecheck, tests and build; deployment runtime aligned to native crypto. Development-only Vitest/mocker/tinypool audit findings remediated by Vitest 5.1.2 upgrade; final npm audit reports zero known vulnerabilities. Image signing, protection rules, ongoing scans and infrastructure checks remain gates |
 | High | All services: in-memory state, fabricated prices/KYC/balances, mock compliance | Runtime live-money routes disabled. Do not rely on demo data, restart persistence or legal compliance assumptions |
 
 ## Post-quantum design
@@ -48,3 +48,10 @@ Review scope: source snapshot `f58cd0dd3dced352bfb896ffc20f7e62a1ea9bee` (main) 
 - NIST FIPS 205: https://csrc.nist.gov/pubs/fips/205/final
 - NIST migration: https://csrc.nist.gov/projects/post-quantum-cryptography
 - Node 24 native crypto: https://nodejs.org/docs/latest-v24.x/api/crypto.html
+
+## Verification on the proposed branch
+
+- Node 24.24.0, Vitest 5.1.2: 65 tests across eight suites pass before and after the build.
+- TypeScript typecheck and production build pass; tests are excluded from runtime build output.
+- `npm audit` reports zero known vulnerabilities in the current production and development dependency tree after the tooling upgrade. This is not a guarantee of security.
+- GitHub CI/deployment and actual chain/HSM integration have not been independently validated.

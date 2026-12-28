@@ -58,6 +58,7 @@ jobs:
             npm run typecheck
             npm test
             npm run build
+            npm audit --audit-level=high
           fi
 
   security-scan:

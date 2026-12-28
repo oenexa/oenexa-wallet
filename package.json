@@ -4,15 +4,15 @@
   "description": "OENEXA wallet ledger and custody prototype (live money disabled)",
   "main": "dist/index.js",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run src/tests",
     "typecheck": "tsc --noEmit",
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
     "typescript": "^5.7.0",
-    "vitest": "^3.0.0"
+    "vitest": "^5.1.2"
   },
   "types": "dist/index.d.ts",
   "engines": {
