@@ -2,7 +2,7 @@
 
 **Custody and ledger prototype — not ready for funds; not quantum-safe end to end.**
 
-This service models wallet accounts, multi-asset double-entry journals, transaction holds, custody-policy approvals, P2P escrow and asset discovery. It does not contain a real blockchain signer, persistent financial database, authenticated production gateway, or independently verified reserves.
+This service models wallet accounts, multi-asset double-entry journals, transaction holds, custody-policy approvals, P2P escrow and asset discovery. The isolated ONXC testnet operator workflow now has a PostgreSQL journal, an external ML-DSA-65 signer adapter, and authenticated hybrid-TLS RPC settlement. It does not have configured or independently verified custody, a production gateway, or verified reserves. The simulation ledger remains entirely separate.
 
 ## Run locally
 
@@ -34,6 +34,9 @@ This binds to loopback and uses demo data, not live holdings. Transaction creati
 | `src/application` | Service composition with one shared ledger |
 | `src/service` | Accounting, workflows, prototype custody and risk |
 | `src/security` | Real ML-DSA-65 public-key approval verification |
+| `src/persistence` and `migrations` | Isolated PostgreSQL testnet journal, evidence, holds and outbox |
+| `src/onxc`, `src/custody`, `src/transport` | Native ONXC transfer codec, external signing and hybrid TLS |
+| `src/testnet` | Explicitly opted-in testnet operator CLI (not an HTTP API) |
 | `src/http` | Fail-closed routes and security status |
 | `src/main.ts` | Process entry point; importing `src/index.ts` does not start a server |
 | `src/tests` | Unit and security regression tests |
@@ -42,6 +45,7 @@ This binds to loopback and uses demo data, not live holdings. Transaction creati
 
 - [Architecture and runtime contract](docs/ARCHITECTURE.md)
 - [Quantum and financial security review](docs/SECURITY_REVIEW.md)
+- [Testnet operator runbook and launch gates](docs/TESTNET_VALIDATION.md)
 - [HTTP API](api/v1/openapi.json)
 
 **Do not enable real custody or market this service as quantum-resistant until the production gates in the security review have been completed and independently audited.**

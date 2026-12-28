@@ -15,8 +15,9 @@ function send(res: http.ServerResponse, code: number, data: unknown): void {
 export function securityStatus(mode: RuntimeMode) {
   return {
     service: 'oenexa-wallet', mode, productionReady: false, quantumSafe: false,
-    postQuantum: { approvalVerifier: 'ML-DSA-65', configured: false, onChainSigning: 'NOT_IMPLEMENTED', mlKem: 'NOT_IMPLEMENTED' },
-    unavailable: ['durable-ledger', 'trusted-identity', 'chain-custody', 'verified-settlement', 'independent-reserves'],
+    postQuantum: { approvalVerifier: 'ML-DSA-65', configured: false, onChainSigning: 'TESTNET_ADAPTER_UNCONFIGURED', mlKem: 'TESTNET_HYBRID_TLS_UNCONFIGURED' },
+    testnetLedger: 'IMPLEMENTED_UNCONFIGURED',
+    unavailable: ['production-durable-ledger', 'trusted-identity', 'chain-custody', 'verified-settlement', 'independent-reserves'],
   };
 }
 

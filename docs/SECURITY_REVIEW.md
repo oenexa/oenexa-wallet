@@ -55,3 +55,7 @@ Review scope: source snapshot `f58cd0dd3dced352bfb896ffc20f7e62a1ea9bee` (main) 
 - TypeScript typecheck and production build pass; tests are excluded from runtime build output.
 - `npm audit` reports zero known vulnerabilities in the current production and development dependency tree after the tooling upgrade. This is not a guarantee of security.
 - GitHub CI/deployment and actual chain/HSM integration have not been independently validated.
+
+## Testnet integration follow-up
+
+See [ONXC testnet integration and production gates](TESTNET_VALIDATION.md) for implemented isolated database and cryptographic adapters. This historical prototype review still governs the production HTTP boundary; no production readiness or independent audit claim is made.
