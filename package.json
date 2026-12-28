@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
-    "test:postgres": "vitest run src/tests/postgres",
+    "test:postgres": "npm run build && vitest run src/tests/postgres",
     "testnet": "node dist/testnet/cli.js"
   },
   "devDependencies": {

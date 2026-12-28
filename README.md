@@ -39,7 +39,7 @@ This binds to loopback and uses demo data, not live holdings. Transaction creati
 | `src/testnet` | Explicitly opted-in testnet operator CLI (not an HTTP API) |
 | `src/http` | Fail-closed routes and security status |
 | `src/main.ts` | Process entry point; importing `src/index.ts` does not start a server |
-| `src/tests` | Unit and security regression tests |
+| `src/tests` | Unit, security regression and isolated CLI/PostgreSQL lifecycle tests |
 
 ## Documentation
 

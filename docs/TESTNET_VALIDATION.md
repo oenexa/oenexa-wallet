@@ -55,9 +55,56 @@ With Node 24, run `npm ci && npm run typecheck && npm test && npm run build`. CI
 
 A failed/unknown withdrawal retains a hold. There is deliberately **no automatic release**, nonce reuse, replacement transaction, or reversal on unverifiable evidence. A manual reconciliation and approved compensating journal workflow must be designed and audited before live use; do not edit postings or balances. This conservative adapter requires exact fee-cap equality for fixed-gas transfers: any discrepancy is held for reconciliation, not credited as a fee refund. Receipt fee semantics require live verification against the pinned node release; fee rounding, reorg/finality lifecycle, failed transactions, nonce conflicts and reserve movements are production blockers.
 
+## Isolated CLI integration (no external services or assets)
+
+The PostgreSQL CI job includes a compiled-CLI lifecycle test in
+`src/tests/postgres/ledger.test.ts`. After the disposable database has been
+provisioned, `npm run test:postgres` builds the CLI and runs the database suite.
+The suite requires `WALLET_DISPOSABLE_DB=true` and a dedicated
+`WALLET_TEST_DATABASE_URL` at `127.0.0.1`; do not point it at an existing testnet
+ledger. The provisioning script accepts only a disposable loopback administrator
+URL and refuses to reset an existing database or roles.
+
+The lifecycle test starts three ephemeral loopback HTTPS servers: two RPC
+fixtures and one signer fixture. Each requires TLS 1.3 with
+`X25519MLKEM768`, a dedicated client certificate and scoped bearer token.
+It generates disposable local ML-DSA-65 keys and uses real signatures, real
+PostgreSQL transactions and a fresh CLI process for each operation. It verifies:
+
+- Network opt-in and chain ID rejection; key possession and address registration.
+- Finalized deposit rejection when one node disagrees, exact integer deposit
+  credit above JavaScript's safe integer range, and duplicate receipt idempotency.
+- Rejection of tampered approvals and divergent nonces; durable exact amount
+  plus fee hold; invalid signer response leaves the hold intact.
+- Signing only after preparation; broadcast disabled by default; unknown
+  broadcast outcome retains the signed bytes and hold; an authorized retry
+  sends **identical** bytes rather than re-signing.
+- No settlement before inclusion or on a fee discrepancy; exact final settlement,
+  repeat settlement and one outbox event per journal across process restarts.
+
+The servers are fixtures, not a consensus network, and the signer is a
+software test double, not KMS/HSM or threshold MPC. The two endpoints are
+different loopback names, not independent operators. The test's synthetic
+nano-ONXC amounts have no value. Neither passing this test nor the four-node
+Docker Compose definition proves live network compatibility.
+
+### Move from fixtures to the actual ONXC testnet
+
+The node repository supplies
+[`docker-compose.testnet.yml`](https://github.com/oenexa/oenexa-node/blob/main/docker-compose.testnet.yml)
+with four local RPC port mappings and a
+[`testnet-config.toml`](https://github.com/oenexa/oenexa-node/blob/main/deploy/k8s/testnet-config.toml)
+for network ID 2. That configuration alone does not provision the wallet's
+required authenticated hybrid-TLS RPC endpoints or signer. Before running the
+operator sequence above, establish approved testnet RPC gateways with pinned
+genesis and independent administration, provision a dedicated remote testnet
+key and separate approval keys, and authorize only faucet/testnet assets.
+Record actual chain receipts and provider audit evidence. Do not bypass
+hybrid transport, substitute fixture keys, or enable customer/mainnet routes.
+
 ## Current evidence and limitations
 
-Local validation: typecheck/build, native ML-DSA-65 signatures, test fixtures for RPC, actual local hybrid TLS handshake with mTLS and classical-only rejection, PostgreSQL 17 integration (durability, idempotency, exact integer arithmetic, negative balance/atomic journal invariants, competing holds, withdrawal settlement). CI is configured to repeat DB tests. Local test-generated keys are for tests only, not a real KMS or HSM. Local fixtures are not a live ONXC testnet or independently trusted chain evidence.
+Local validation: typecheck/build, native ML-DSA-65 signatures, test fixtures for RPC, actual local hybrid TLS handshake with mTLS and classical-only rejection, PostgreSQL 17 integration (durability, idempotency, exact integer arithmetic, negative balance/atomic journal invariants, competing holds, withdrawal settlement). CI is configured to repeat DB tests including the isolated CLI lifecycle. Local test-generated keys are for tests only, not a real KMS or HSM. Local fixtures are not a live ONXC testnet or independently trusted chain evidence.
 
 Pending: actual authorized endpoints/genesis, signer credentials/key provisioning and custody provenance; testnet funds/transaction confirmation; review and independent audit. There is no independent audit or live testnet attestation yet.
 
