@@ -36,3 +36,7 @@ The old wallet exposed inaccurate and unauthenticated operations. Dashboard and 
 Required next stage: establish trusted identity and step-up authorization; design asset/network native units, accounts and unique chain event IDs; implement a durable transactional ledger with locks and an outbox; independently validated chain finality and reorg handling; a real KMS/HSM/custody provider; audit and release gates.
 
 See [Security review](SECURITY_REVIEW.md) for all production blockers.
+
+## Isolated ONXC testnet
+
+The operator-only testnet workflow uses separate PostgreSQL persistence, authenticated RPC and a remote signing adapter. It does not replace the simulation or enable HTTP money operations. See [testnet runbook](TESTNET_VALIDATION.md) for trust boundaries, migration and release gates.
