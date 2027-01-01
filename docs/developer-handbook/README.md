@@ -52,6 +52,18 @@ flowchart LR
 
 The left track is a simulation, not an earlier stage of the same ledger. The right track is an isolated testnet workflow. **No live financial HTTP route connects the two.** A balance is a derived accounting liability, not a blockchain balance or evidence of independently controlled reserves.
 
+## Follow-up milestones (29 December 2026)
+
+The historical source snapshots above are retained as originally reviewed.
+[Wallet PR #2](https://github.com/oenexa/oenexa-wallet/pull/2) has since merged,
+including the isolated compiled CLI lifecycle test. Its verified checkpoint
+was 70 unit/security plus 4 disposable PostgreSQL integration tests, with
+[five CI jobs successful](https://github.com/oenexa/oenexa-wallet/actions/runs/52404140679).
+Live custody, actual testnet nodes and independent audits remain unverified.
+The [live testnet execution checklist](../LIVE_TESTNET_TODO.md) records new
+interoperability work and next milestones; use the [current operator
+runbook](../TESTNET_VALIDATION.md) for updated commands and validation gates.
+
 ## Maintenance rules
 
 - Update chapter/source links when altering a contract, data model, threat assumption, migration or state transition; add tests proving the corresponding invariant.

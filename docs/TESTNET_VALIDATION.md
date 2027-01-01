@@ -45,7 +45,7 @@ Environment variables (paths refer to securely mounted files; never commit or pa
 
 With Node 24, run `npm ci && npm run typecheck && npm test && npm run build`. CI uses a disposable real PostgreSQL 17 service and an unprivileged runtime role, `scripts/provision-test-postgres.mjs`; the script creates a fresh isolated database and roles only, never resets an existing database or accesses a non-loopback server.
 
-1. `npm run testnet -- check-network` (read-only checks on both endpoints; no DB/signer required).
+1. `npm run testnet -- check-network` (read-only checks on both endpoints; no DB/signer required). Then `npm run testnet -- check-nonce PUBLIC_RESERVE_ADDRESS` (also read-only, no DB/signer credentials required). This checks that both authenticated nodes agree on the exact nonce and echo the requested address after verifying chain ID and genesis. It is not proof of key possession, reserve funding, finality, or broadcast authorization. See the [live-testnet checklist](LIVE_TESTNET_TODO.md) for node RPC compatibility and deployment gates.
 2. `npm run testnet -- register OWNER_ID DEPOSIT_KMS_KEY_URI DEPOSIT_PUBLIC_KEY_FILE`. Verify deposit address matches provider and a genuine testnet transfer. Neither the provider nor a user gets authority to set ledger balances.
 3. Send a small faucet/testnet deposit; after required finality, `npm run testnet -- verify-deposit TX_HASH DEPOSIT_ADDRESS`. Verify repeat returns same journal ID; `npm run testnet -- balance OWNER_ID` matches exact nano units after process restart.
 4. Risk and treasury independently authorize the same operation. Approval JSON fields (exact names): `id` UUID, `ownerId`, `genesisHash`, `from`, `to` normalized lowercase 64 hex, `amountNano`, `gasPriceNano`, `nonce`, `timestampNs` canonical decimal strings, `expiresAt` Unix milliseconds integer, `riskSignature`, `treasurySignature` canonical raw ML-DSA-65 signatures in base64. ID, fields and roles are signed as specified by `src/security/testnetApprovals.ts:approvalBytes`; 15-minute validity window. Sign independently, never use approval private keys in the wallet.
@@ -60,7 +60,7 @@ A failed/unknown withdrawal retains a hold. There is deliberately **no automatic
 The PostgreSQL CI job includes a compiled-CLI lifecycle test in
 `src/tests/postgres/ledger.test.ts`. After the disposable database has been
 provisioned, `npm run test:postgres` builds the CLI and runs the database suite.
-The suite requires `WALLET_DISPOSABLE_DB=true` and a dedicated
+The database lifecycle tests require `WALLET_DISPOSABLE_DB=true` and a dedicated
 `WALLET_TEST_DATABASE_URL` at `127.0.0.1`; do not point it at an existing testnet
 ledger. The provisioning script accepts only a disposable loopback administrator
 URL and refuses to reset an existing database or roles.
@@ -81,6 +81,18 @@ PostgreSQL transactions and a fresh CLI process for each operation. It verifies:
   sends **identical** bytes rather than re-signing.
 - No settlement before inclusion or on a fee discrepancy; exact final settlement,
   repeat settlement and one outbox event per journal across process restarts.
+
+The separate `src/tests/postgres/preflight.test.ts` regression uses the same
+authenticated loopback RPC fixtures with no PostgreSQL or custody signer
+provider. It checks read-only `check-network` and `check-nonce`, rejecting an
+old node response without an address echo, a wrong address, an unsafe nonce,
+wrong chain or genesis, and node disagreement. It is included in the CI
+database/CLI test job but can be run alone:
+
+```sh
+npm run build
+npm exec -- vitest run src/tests/postgres/preflight.test.ts
+```
 
 The servers are fixtures, not a consensus network, and the signer is a
 software test double, not KMS/HSM or threshold MPC. The two endpoints are

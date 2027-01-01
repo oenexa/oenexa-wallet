@@ -46,6 +46,8 @@ This binds to loopback and uses demo data, not live holdings. Transaction creati
 - [Architecture and runtime contract](docs/ARCHITECTURE.md)
 - [Quantum and financial security review](docs/SECURITY_REVIEW.md)
 - [Testnet operator runbook and launch gates](docs/TESTNET_VALIDATION.md)
+- [Live ONXC testnet execution checklist](docs/LIVE_TESTNET_TODO.md)
+- [Developer handbook](docs/developer-handbook/README.md)
 - [HTTP API](api/v1/openapi.json)
 
 **Do not enable real custody or market this service as quantum-resistant until the production gates in the security review have been completed and independently audited.**

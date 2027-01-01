@@ -26,12 +26,19 @@ function summary(w:PreparedWithdrawal){return {id:w.id,state:w.state,hash:w.hash
 async function run(){
   if(env.ONXC_TESTNET_ENABLED!=='true')throw new Error('Explicit testnet opt-in required');
   const [command,...args]=process.argv.slice(2);
-  const arity:Record<string,number>={'check-network':0,'register':3,'verify-deposit':2,'prepare':1,'sign':1,'broadcast':1,'settle':1,'balance':1};
+  const arity:Record<string,number>={'check-network':0,'check-nonce':1,'register':3,'verify-deposit':2,'prepare':1,'sign':1,'broadcast':1,'settle':1,'balance':1};
   if(!Object.hasOwn(arity,command)||args.length!==arity[command])throw new Error('Expected operator testnet command and arguments');
   const genesis=normalize32(required('ONXC_TESTNET_GENESIS_HASH'));
   const rpcA=transport('ONXC_TESTNET_RPC_A'),rpcB=transport('ONXC_TESTNET_RPC_B');
   const nodes=new OnxcNodeQuorum(new OnxcRpc(rpcA.endpointHost,rpcA,genesis),new OnxcRpc(rpcB.endpointHost,rpcB,genesis),Number(required('ONXC_TESTNET_CONFIRMATIONS')));
   if(command==='check-network'){await nodes.checkNetwork();console.log(JSON.stringify({chainId:2,genesis,networkVerified:true}));return;}
+  // Read-only interoperability preflight; intentionally precedes DB/KMS setup.
+  if(command==='check-nonce'){
+    const address=normalize32(args[0]);
+    const nonce=await nodes.nonce(address);
+    console.log(JSON.stringify({chainId:2,genesis,address,nonce,nonceVerified:true}));
+    return;
+  }
   const kms=transport('ONXC_TESTNET_KMS');
   const signer=new RemoteOnxcSigner(kms,required('ONXC_TESTNET_SIGNER_KEY_URI'),publicKey(required('ONXC_TESTNET_SIGNER_PUBLIC_KEY_FILE')));
   const approvers=new TestnetApprovals(file('ONXC_TESTNET_RISK_PUBLIC_KEY_FILE').toString('utf8'),file('ONXC_TESTNET_TREASURY_PUBLIC_KEY_FILE').toString('utf8'),genesis,
